@@ -1,0 +1,71 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using PaymentsApi.Data;
+
+namespace PaymentsApi.Tests;
+
+/// <summary>Controllable clock so TTL behaviour can be tested without waiting.</summary>
+public class TestClock : TimeProvider
+{
+    private DateTimeOffset _now = new(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+    public override DateTimeOffset GetUtcNow() => _now;
+    public void Advance(TimeSpan by) => _now += by;
+}
+
+/// <summary>
+/// Hosts the real API on a SQLite file database. A file (not :memory:) is used so concurrent requests,
+/// each with its own connection, see the same data and the unique index behaves like it does on SQL Server.
+/// </summary>
+public class ApiFactory : WebApplicationFactory<Program>
+{
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"payments-{Guid.NewGuid():N}.db");
+
+    public TestClock Clock { get; } = new();
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Testing");
+        builder.UseSetting("ConnectionStrings:Payments", "Server=unused");
+
+        builder.ConfigureServices(services =>
+        {
+            // Remove every registration generic over our DbContext (options and options configuration),
+            // otherwise the SQL Server provider stays configured next to SQLite.
+            var toRemove = services
+                .Where(d => d.ServiceType.IsGenericType && d.ServiceType.GetGenericArguments().Contains(typeof(PaymentsDbContext)))
+                .ToList();
+            foreach (var d in toRemove) services.Remove(d);
+
+            services.AddDbContext<PaymentsDbContext>(o => o.UseSqlite($"Data Source={_dbPath};Default Timeout=30"));
+
+            services.AddSingleton<TimeProvider>(Clock);
+        });
+    }
+
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        var host = base.CreateHost(builder);
+        using var scope = host.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        db.Database.EnsureCreated();
+        db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+        return host;
+    }
+
+    public async Task<T> WithDbAsync<T>(Func<PaymentsDbContext, Task<T>> action)
+    {
+        using var scope = Services.CreateScope();
+        return await action(scope.ServiceProvider.GetRequiredService<PaymentsDbContext>());
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        foreach (var f in new[] { _dbPath, _dbPath + "-wal", _dbPath + "-shm" })
+        {
+            try { File.Delete(f); } catch (IOException) { }
+        }
+    }
+}

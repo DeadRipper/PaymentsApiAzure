@@ -1,0 +1,25 @@
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD:?Copy .env.example to .env first}
+    ports:
+      - "1433:1433"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  api:
+    build: .
+    depends_on:
+      sql:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Payments: "Server=sql;Database=Payments;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
+      Database__MigrateOnStartup: "true"
+    ports:
+      - "8080:8080"
