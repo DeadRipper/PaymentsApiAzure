@@ -7,6 +7,7 @@ public class PaymentsDbContext(DbContextOptions<PaymentsDbContext> options) : Db
 {
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
+    public DbSet<WebhookEvent> WebhookEvents => Set<WebhookEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -17,6 +18,9 @@ public class PaymentsDbContext(DbContextOptions<PaymentsDbContext> options) : Db
             e.Property(p => p.Currency).HasMaxLength(3).IsFixedLength().IsRequired();
             e.Property(p => p.Reference).HasMaxLength(64);
             e.Property(p => p.Status).HasConversion<string>().HasMaxLength(32);
+            // Status is a concurrency token: "UPDATE ... WHERE Id = @id AND Status = @old" lets only one of two
+            // simultaneous transitions succeed.
+            e.Property(p => p.Status).IsConcurrencyToken();
             e.HasIndex(p => p.ClientId);
         });
 
@@ -30,6 +34,15 @@ public class PaymentsDbContext(DbContextOptions<PaymentsDbContext> options) : Db
             // The unique index is what makes concurrent duplicates safe: the database lets only one insert win.
             e.HasIndex(r => new { r.ClientId, r.IdempotencyKey }).IsUnique();
             e.HasIndex(r => r.ExpiresAt);
+        });
+
+        modelBuilder.Entity<WebhookEvent>(e =>
+        {
+            e.HasKey(w => w.Id);
+            e.Property(w => w.EventId).HasMaxLength(128).IsRequired();
+            e.Property(w => w.Type).HasMaxLength(64).IsRequired();
+            // One row per bank event id: a redelivered event cannot be processed twice.
+            e.HasIndex(w => w.EventId).IsUnique();
         });
     }
 }

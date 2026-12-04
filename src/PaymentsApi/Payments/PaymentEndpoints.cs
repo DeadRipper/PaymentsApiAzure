@@ -62,6 +62,31 @@ public static class PaymentEndpoints
                 ? Problem(StatusCodes.Status404NotFound, "Not found", "Payment not found.")
                 : Results.Ok(PaymentResponse.From(payment));
         });
+
+        MapAction(group, "authorize", (s, c, id, ct) => s.AuthorizeAsync(c, id, ct));
+        MapAction(group, "capture", (s, c, id, ct) => s.CaptureAsync(c, id, ct));
+        MapAction(group, "refund", (s, c, id, ct) => s.RefundAsync(c, id, ct));
+    }
+
+    private static void MapAction(
+        RouteGroupBuilder group, string name,
+        Func<PaymentLifecycleService, string, Guid, CancellationToken, Task<TransitionResult>> action)
+    {
+        group.MapPost($"/{{id:guid}}/{name}", async (
+            HttpContext http, Guid id, PaymentLifecycleService service, CancellationToken ct) =>
+        {
+            if (!TryGetClient(http, out var clientId))
+                return Problem(StatusCodes.Status400BadRequest, "Missing client", $"The {ClientIdHeader} header is required.");
+
+            var result = await action(service, clientId, id, ct);
+            return result.Outcome switch
+            {
+                TransitionOutcome.Done => Results.Ok(PaymentResponse.From(result.Payment!)),
+                TransitionOutcome.NotFound => Problem(StatusCodes.Status404NotFound, "Not found", "Payment not found."),
+                TransitionOutcome.BankDeclined => Problem(StatusCodes.Status422UnprocessableEntity, "Bank declined", result.Detail ?? "Declined."),
+                _ => Problem(StatusCodes.Status409Conflict, "Invalid state", result.Detail ?? "The payment state does not allow this action.")
+            };
+        });
     }
 
     private static bool TryGetClient(HttpContext http, out string clientId)

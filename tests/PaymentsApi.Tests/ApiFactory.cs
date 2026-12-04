@@ -22,6 +22,8 @@ public class TestClock : TimeProvider
 /// </summary>
 public class ApiFactory : WebApplicationFactory<Program>
 {
+    public const string WebhookSecret = "test-webhook-secret-0123456789";
+
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"payments-{Guid.NewGuid():N}.db");
 
     public TestClock Clock { get; } = new();
@@ -31,6 +33,7 @@ public class ApiFactory : WebApplicationFactory<Program>
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Payments", "Server=unused");
         builder.UseSetting("Idempotency:Ttl", "1.00:00:00");
+        builder.UseSetting("Webhooks:Secret", WebhookSecret);
 
         builder.ConfigureTestServices(services =>
         {

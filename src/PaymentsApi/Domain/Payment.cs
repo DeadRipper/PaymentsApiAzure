@@ -18,4 +18,5 @@ public class Payment
     public string? Reference { get; set; }
     public PaymentStatus Status { get; set; }
     public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
 }

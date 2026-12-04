@@ -61,7 +61,8 @@ public class PaymentService(PaymentsDbContext db, TimeProvider clock, IOptions<I
             Currency = request.Currency!.ToUpperInvariant(),
             Reference = request.Reference,
             Status = PaymentStatus.Created,
-            CreatedAt = now
+            CreatedAt = now,
+            UpdatedAt = now
         };
         var body = JsonSerializer.Serialize(PaymentResponse.From(payment), Json);
 
