@@ -30,6 +30,7 @@ public class ApiFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Payments", "Server=unused");
+        builder.UseSetting("Idempotency:Ttl", "1.00:00:00");
 
         builder.ConfigureTestServices(services =>
         {
