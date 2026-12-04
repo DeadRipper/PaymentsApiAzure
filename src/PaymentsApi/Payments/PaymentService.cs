@@ -41,12 +41,15 @@ public class PaymentService(PaymentsDbContext db, TimeProvider clock, IOptions<I
         var now = clock.GetUtcNow().UtcDateTime;
         var requestHash = Hash(request);
 
-        // Expired keys are removed first, so the same key can be used again after the TTL.
-        await db.IdempotencyRecords
-            .Where(r => r.ClientId == clientId && r.IdempotencyKey == idempotencyKey && r.ExpiresAt <= now)
-            .ExecuteDeleteAsync(ct);
-
         var existing = await FindAsync(clientId, idempotencyKey, ct);
+        if (existing is not null && existing.ExpiresAt <= now)
+        {
+            // Expired keys are removed, so the same key can be used again after the TTL.
+            // The comparison is done here and not in SQL to behave the same on every database provider.
+            await db.IdempotencyRecords.Where(r => r.Id == existing.Id).ExecuteDeleteAsync(ct);
+            existing = null;
+        }
+
         if (existing is not null)
             return Resolve(existing, requestHash);
 
