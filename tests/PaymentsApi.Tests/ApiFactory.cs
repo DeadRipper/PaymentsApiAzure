@@ -40,6 +40,9 @@ public class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Auth:Authority", "https://test-issuer.local");
         builder.UseSetting("Auth:Audience", TestTokens.Audience);
         builder.UseSetting("RateLimiting:PermitPerMinute", "100000");
+        // Background loops are off in tests; tests call the dispatcher and the processor directly, so nothing depends on timing.
+        builder.UseSetting("Outbox:PublisherEnabled", "false");
+        builder.UseSetting("Consumer:Enabled", "false");
 
         builder.ConfigureTestServices(services =>
         {
@@ -73,6 +76,12 @@ public class ApiFactory : WebApplicationFactory<Program>
         db.Database.EnsureCreated();
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
         return host;
+    }
+
+    public async Task<T> WithScopeAsync<T>(Func<IServiceProvider, Task<T>> action)
+    {
+        using var scope = Services.CreateScope();
+        return await action(scope.ServiceProvider);
     }
 
     public async Task<T> WithDbAsync<T>(Func<PaymentsDbContext, Task<T>> action)

@@ -4,8 +4,8 @@
 
 A payments API on .NET 10, built to be hosted on Azure Container Apps. It focuses on two things that matter in payment systems: **idempotent requests** and **secured endpoints**.
 
-> **Status: work in progress (stage 3 of 6).** Implemented: API skeleton, EF Core + SQL Server, request idempotency, payment state machine, signed webhooks, Entra ID authentication and authorization, rate limiting, tests, Docker Compose.
-> Not yet implemented: outbox/Service Bus, Azure deployment. Nothing here is deployed to Azure yet. The bank is a fake sandbox; no real bank is integrated.
+> **Status: work in progress (stage 4 of 6).** Implemented: API skeleton, EF Core + SQL Server, request idempotency, payment state machine, signed webhooks, Entra ID authentication and authorization, rate limiting, transactional outbox with a Service Bus transport, tests, Docker Compose.
+> Not yet implemented: Azure deployment (Bicep, CI deploy). The Service Bus transport is written but has not been run against a real namespace yet. Nothing here is deployed to Azure yet. The bank is a fake sandbox; no real bank is integrated.
 
 ## Idempotency
 
@@ -42,6 +42,27 @@ The bank is behind `IBankGateway`. The sandbox implementation is deterministic: 
 - **Deduplication:** the event id is stored in a table with a unique index, in the same transaction as the status change. A redelivered event gets `200` with `"status": "duplicate"` and changes nothing, even when copies arrive at the same moment.
 - Events that are valid but cannot apply (for example `payment.failed` for a captured payment) and unknown event types are acknowledged with `200` so the bank does not retry them forever.
 
+## Events: outbox and Service Bus
+
+Every change to a payment (`created`, `authorized`, `captured`, `failed`, `refunded`) writes an event row to an **outbox table in the same transaction** as the change. There is no moment where the payment is saved but the event is lost, or the event is sent for a change that was rolled back.
+
+```
+API request --(one transaction)--> Payments + Outbox
+                                       |
+              OutboxDispatcher (polls, claims rows)
+                                       |
+                    IEventPublisher: Azure Service Bus queue  (or an in-process channel locally)
+                                       |
+              Consumer: skips already-handled message ids, then runs the handler
+```
+
+- **At-least-once delivery.** If the process dies after the bus accepted a message but before the row is marked as sent, the message is sent again. The message id equals the outbox row id, and the consumer records handled ids in a table, so a redelivered message is ignored. (Service Bus Basic has no broker-side duplicate detection, so the consumer does it.)
+- **Several instances.** Each dispatcher claims a row with a conditional update (`ClaimToken`) before sending, so two replicas do not send the same row. A claim expires after one minute if an instance dies.
+- **Failures.** A failed send keeps the row, counts the attempt and retries with exponential backoff (up to 5 minutes). A message the consumer cannot parse is dead-lettered; a message whose handler throws is retried by the broker until its delivery limit, then dead-lettered.
+- **Polly** is not used here on purpose: retry with backoff is stored in the outbox row, so it survives restarts. Polly is for transient errors inside one call.
+- **Transport.** `Messaging:Provider` is `InMemory` (default; `docker compose` works without Azure) or `ServiceBus`. With Service Bus the API connects with `DefaultAzureCredential` to `Messaging:ServiceBus:Namespace` (for example `my-bus.servicebus.windows.net`); there is no connection string. In Azure the identity of the Container App needs the *Azure Service Bus Data Sender* and *Data Receiver* roles on the queue.
+- **Scaling out.** The dispatcher and the consumer run inside the API process, switched by `Outbox:PublisherEnabled` and `Consumer:Enabled`. Running the same image as a second Container App with the API-facing parts turned off would separate them; I kept one deployable to keep the demo small.
+
 ## Security
 
 | Concern | What the API does |
@@ -77,7 +98,7 @@ curl -X POST http://localhost:8080/payments \
 dotnet test
 ```
 
-The tests run the real API, with tokens signed by a test key, against SQLite (a file database, so concurrent requests behave like separate connections). They cover idempotency (replay, key reuse with a different body, per-client isolation, TTL expiry, a race of 20 identical requests that must create exactly one payment), every allowed and forbidden state transition, authentication (missing, expired, wrong issuer, audience or key), role checks (403), cross-client access (404), rate limiting, and that errors do not leak internals,, bank declines, concurrent transitions, and webhooks (wrong or missing signature, tampered body, old timestamp, redelivery, concurrent redelivery).
+The tests run the real API, with tokens signed by a test key, against SQLite (a file database, so concurrent requests behave like separate connections). They cover idempotency (replay, key reuse with a different body, per-client isolation, TTL expiry, a race of 20 identical requests that must create exactly one payment), every allowed and forbidden state transition, authentication (missing, expired, wrong issuer, audience or key), role checks (403), cross-client access (404), rate limiting, that errors do not leak internals, and the outbox (events written with the change, no event for a rejected change, retry with backoff, parallel dispatchers, duplicate delivery),, bank declines, concurrent transitions, and webhooks (wrong or missing signature, tampered body, old timestamp, redelivery, concurrent redelivery).
 
 ## Trade-offs
 
@@ -85,6 +106,9 @@ The tests run the real API, with tokens signed by a test key, against SQLite (a 
 - Rate limit counters live in memory, so with several replicas the limit is per replica. A shared limiter (for example Redis) would be needed for a strict global limit.
 - Tests use SQLite, production uses SQL Server. Both enforce the unique index, but concurrency details can differ; a SQL Server test run in CI is a planned improvement.
 - A losing concurrent request gets `409` instead of waiting for the winner's response. This keeps the code simple; clients retry.
+- Events of one payment can arrive out of order (a plain queue has no ordering guarantee across messages). Each event carries a status and a timestamp, so a consumer can ignore a stale one; Service Bus sessions would give strict order but need the Standard tier.
+- The outbox table grows: processed rows should be deleted after some days. That clean-up job is not written yet.
+- The consumer handler only writes a log entry. It stands in for a real downstream action such as a notification.
 - The bank call happens before the status is saved. If two requests race, both may reach the bank and only one is saved. A real gateway needs its own idempotency key per operation; the fake one has no side effects.
 - The idempotency record is saved only for successful creation. Validation errors are not stored, so the client can fix the request and reuse the key.
 
@@ -92,7 +116,7 @@ The tests run the real API, with tokens signed by a test key, against SQLite (a 
 
 1. ~~Skeleton, idempotency, tests, Compose~~
 2. ~~Payment state machine, signed webhooks (HMAC, replay window, dedup)~~
-3. ~~Entra ID authentication, roles, IDOR protection, rate limiting~~ (this stage)
-4. Outbox and Azure Service Bus worker
+3. ~~Entra ID authentication, roles, IDOR protection, rate limiting~~
+4. ~~Outbox and Azure Service Bus worker~~ (this stage)
 5. Bicep and GitHub Actions deploy (OIDC) to Azure Container Apps
 6. Architecture diagram, "what I would do in production"

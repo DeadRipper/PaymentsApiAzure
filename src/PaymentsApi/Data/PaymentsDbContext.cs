@@ -8,6 +8,8 @@ public class PaymentsDbContext(DbContextOptions<PaymentsDbContext> options) : Db
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
     public DbSet<WebhookEvent> WebhookEvents => Set<WebhookEvent>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<ProcessedMessage> ProcessedMessages => Set<ProcessedMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -43,6 +45,21 @@ public class PaymentsDbContext(DbContextOptions<PaymentsDbContext> options) : Db
             e.Property(w => w.Type).HasMaxLength(64).IsRequired();
             // One row per bank event id: a redelivered event cannot be processed twice.
             e.HasIndex(w => w.EventId).IsUnique();
+        });
+
+        modelBuilder.Entity<OutboxMessage>(e =>
+        {
+            e.HasKey(o => o.Id);
+            e.Property(o => o.Type).HasMaxLength(64).IsRequired();
+            e.Property(o => o.Payload).IsRequired();
+            e.Property(o => o.LastError).HasMaxLength(500);
+            e.HasIndex(o => new { o.ProcessedAt, o.NextAttemptAt });
+        });
+
+        modelBuilder.Entity<ProcessedMessage>(e =>
+        {
+            e.HasKey(m => m.MessageId);
+            e.Property(m => m.MessageId).HasMaxLength(128);
         });
     }
 }

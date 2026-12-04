@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using PaymentsApi.Data;
 using PaymentsApi.Domain;
+using PaymentsApi.Messaging;
 
 namespace PaymentsApi.Webhooks;
 
@@ -58,6 +59,7 @@ public class WebhookService(PaymentsDbContext db, TimeProvider clock, IOptions<W
         {
             payment.Status = target;
             payment.UpdatedAt = now.UtcDateTime;
+            db.OutboxMessages.Add(OutboxEvents.Create(payment, payment.UpdatedAt));
         }
 
         db.WebhookEvents.Add(new WebhookEvent

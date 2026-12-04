@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using PaymentsApi.Data;
 using PaymentsApi.Domain;
+using PaymentsApi.Messaging;
 
 namespace PaymentsApi.Payments;
 
@@ -67,6 +68,7 @@ public class PaymentService(PaymentsDbContext db, TimeProvider clock, IOptions<I
         var body = JsonSerializer.Serialize(PaymentResponse.From(payment), Json);
 
         db.Payments.Add(payment);
+        db.OutboxMessages.Add(OutboxEvents.Create(payment, now)); // same transaction as the payment
         db.IdempotencyRecords.Add(new IdempotencyRecord
         {
             Id = Guid.NewGuid(),

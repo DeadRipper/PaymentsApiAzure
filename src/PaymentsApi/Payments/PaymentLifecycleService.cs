@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PaymentsApi.Data;
 using PaymentsApi.Domain;
+using PaymentsApi.Messaging;
 
 namespace PaymentsApi.Payments;
 
@@ -44,6 +45,7 @@ public class PaymentLifecycleService(PaymentsDbContext db, IBankGateway bank, Ti
 
         payment.Status = next;
         payment.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+        db.OutboxMessages.Add(OutboxEvents.Create(payment, payment.UpdatedAt)); // saved atomically with the status change
 
         try
         {
