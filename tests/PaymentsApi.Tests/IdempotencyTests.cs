@@ -14,7 +14,7 @@ public class IdempotencyTests : IClassFixture<ApiFactory>
     private static HttpRequestMessage Post(string? key, object body, string client = "client-a")
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/payments") { Content = JsonContent.Create(body) };
-        request.Headers.Add("X-Client-Id", client);
+        TestApi.Authorize(request, client);
         if (key is not null) request.Headers.Add("Idempotency-Key", key);
         return request;
     }
@@ -173,9 +173,9 @@ public class IdempotencyTests : IClassFixture<ApiFactory>
         var payment = await create.Content.ReadFromJsonAsync<PaymentResponse>();
 
         var own = new HttpRequestMessage(HttpMethod.Get, $"/payments/{payment!.Id}");
-        own.Headers.Add("X-Client-Id", "client-owner");
+        TestApi.Authorize(own, "client-owner");
         var other = new HttpRequestMessage(HttpMethod.Get, $"/payments/{payment.Id}");
-        other.Headers.Add("X-Client-Id", "client-other");
+        TestApi.Authorize(other, "client-other");
 
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(own)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.SendAsync(other)).StatusCode);

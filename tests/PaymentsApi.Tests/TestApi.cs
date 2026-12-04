@@ -7,13 +7,18 @@ namespace PaymentsApi.Tests;
 /// <summary>Small helpers shared by the lifecycle and webhook tests.</summary>
 public static class TestApi
 {
+    /// <summary>Adds a bearer token for the given calling application. Both roles unless specified.</summary>
+    public static void Authorize(HttpRequestMessage request, string clientId, params string[] roles) =>
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", TestTokens.Create(clientId, roles.Length == 0 ? null : roles));
+
     public static async Task<PaymentResponse> CreatePaymentAsync(HttpClient http, string clientId, long amountMinor = 1000)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/payments")
         {
             Content = JsonContent.Create(new { amountMinor, currency = "USD", reference = "test" })
         };
-        request.Headers.Add("X-Client-Id", clientId);
+        Authorize(request, clientId);
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var response = await http.SendAsync(request);
         response.EnsureSuccessStatusCode();
@@ -23,14 +28,14 @@ public static class TestApi
     public static Task<HttpResponseMessage> ActAsync(HttpClient http, string clientId, Guid paymentId, string action)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/payments/{paymentId}/{action}");
-        request.Headers.Add("X-Client-Id", clientId);
+        Authorize(request, clientId);
         return http.SendAsync(request);
     }
 
     public static async Task<PaymentResponse> GetAsync(HttpClient http, string clientId, Guid paymentId)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, $"/payments/{paymentId}");
-        request.Headers.Add("X-Client-Id", clientId);
+        Authorize(request, clientId);
         var response = await http.SendAsync(request);
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<PaymentResponse>())!;

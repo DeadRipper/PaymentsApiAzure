@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using PaymentsApi.Security;
 
 namespace PaymentsApi.Payments;
 
@@ -6,10 +7,6 @@ public static class PaymentEndpoints
 {
     public const string IdempotencyKeyHeader = "Idempotency-Key";
     public const string ReplayedHeader = "Idempotent-Replayed";
-
-    // TEMPORARY (stage 1): the caller is identified by a header. Stage 3 replaces it with
-    // the "client id" claim from an Entra ID access token and removes this header.
-    public const string ClientIdHeader = "X-Client-Id";
 
     public static void MapPayments(this IEndpointRouteBuilder app)
     {
@@ -21,8 +18,8 @@ public static class PaymentEndpoints
             PaymentService service,
             CancellationToken ct) =>
         {
-            if (!TryGetClient(http, out var clientId))
-                return Problem(StatusCodes.Status400BadRequest, "Missing client", $"The {ClientIdHeader} header is required.");
+            var clientId = ClientIdentity.GetClientId(http.User);
+            if (clientId is null) return NoClient();
 
             var key = http.Request.Headers[IdempotencyKeyHeader].ToString().Trim();
             if (key.Length == 0 || key.Length > CreatePaymentValidator.MaxIdempotencyKeyLength)
@@ -50,18 +47,18 @@ public static class PaymentEndpoints
                     http.Response.Headers.Location = $"/payments/{result.PaymentId}";
                     return Results.Content(result.Body!, "application/json", statusCode: result.StatusCode);
             }
-        });
+        }).RequireAuthorization(AuthConstants.WritePolicy);
 
         group.MapGet("/{id:guid}", async (HttpContext http, Guid id, PaymentService service, CancellationToken ct) =>
         {
-            if (!TryGetClient(http, out var clientId))
-                return Problem(StatusCodes.Status400BadRequest, "Missing client", $"The {ClientIdHeader} header is required.");
+            var clientId = ClientIdentity.GetClientId(http.User);
+            if (clientId is null) return NoClient();
 
             var payment = await service.GetAsync(clientId, id, ct);
             return payment is null
                 ? Problem(StatusCodes.Status404NotFound, "Not found", "Payment not found.")
                 : Results.Ok(PaymentResponse.From(payment));
-        });
+        }).RequireAuthorization(AuthConstants.ReadPolicy);
 
         MapAction(group, "authorize", (s, c, id, ct) => s.AuthorizeAsync(c, id, ct));
         MapAction(group, "capture", (s, c, id, ct) => s.CaptureAsync(c, id, ct));
@@ -75,8 +72,8 @@ public static class PaymentEndpoints
         group.MapPost($"/{{id:guid}}/{name}", async (
             HttpContext http, Guid id, PaymentLifecycleService service, CancellationToken ct) =>
         {
-            if (!TryGetClient(http, out var clientId))
-                return Problem(StatusCodes.Status400BadRequest, "Missing client", $"The {ClientIdHeader} header is required.");
+            var clientId = ClientIdentity.GetClientId(http.User);
+            if (clientId is null) return NoClient();
 
             var result = await action(service, clientId, id, ct);
             return result.Outcome switch
@@ -86,14 +83,11 @@ public static class PaymentEndpoints
                 TransitionOutcome.BankDeclined => Problem(StatusCodes.Status422UnprocessableEntity, "Bank declined", result.Detail ?? "Declined."),
                 _ => Problem(StatusCodes.Status409Conflict, "Invalid state", result.Detail ?? "The payment state does not allow this action.")
             };
-        });
+        }).RequireAuthorization(AuthConstants.WritePolicy);
     }
 
-    private static bool TryGetClient(HttpContext http, out string clientId)
-    {
-        clientId = http.Request.Headers[ClientIdHeader].ToString().Trim();
-        return clientId.Length is > 0 and <= 64;
-    }
+    private static IResult NoClient() =>
+        Problem(StatusCodes.Status403Forbidden, "Forbidden", "The access token does not identify a calling application.");
 
     private static IResult Problem(int status, string title, string detail) =>
         Results.Problem(statusCode: status, title: title, detail: detail);

@@ -1,4 +1,7 @@
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.Extensions.Hosting;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -34,6 +37,9 @@ public class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("ConnectionStrings:Payments", "Server=unused");
         builder.UseSetting("Idempotency:Ttl", "1.00:00:00");
         builder.UseSetting("Webhooks:Secret", WebhookSecret);
+        builder.UseSetting("Auth:Authority", "https://test-issuer.local");
+        builder.UseSetting("Auth:Audience", TestTokens.Audience);
+        builder.UseSetting("RateLimiting:PermitPerMinute", "100000");
 
         builder.ConfigureTestServices(services =>
         {
@@ -47,6 +53,15 @@ public class ApiFactory : WebApplicationFactory<Program>
             services.AddDbContext<PaymentsDbContext>(o => o.UseSqlite($"Data Source={_dbPath};Default Timeout=30"));
 
             services.AddSingleton<TimeProvider>(Clock);
+
+            // Trust the test signing key instead of downloading Entra ID metadata.
+            services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
+            {
+                o.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(
+                    new OpenIdConnectConfiguration { Issuer = TestTokens.Issuer });
+                o.TokenValidationParameters.ValidIssuer = TestTokens.Issuer;
+                o.TokenValidationParameters.IssuerSigningKey = TestTokens.Key;
+            });
         });
     }
 

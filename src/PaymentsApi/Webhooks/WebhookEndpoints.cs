@@ -9,7 +9,6 @@ public static class WebhookEndpoints
 
     public static void MapWebhooks(this IEndpointRouteBuilder app)
     {
-        // Authenticated by the HMAC signature, not by a client id.
         app.MapPost("/webhooks/bank", async (HttpContext http, WebhookService service, CancellationToken ct) =>
         {
             var limit = http.Features.Get<IHttpMaxRequestBodySizeFeature>();
@@ -33,6 +32,6 @@ public static class WebhookEndpoints
                 _ => Results.Ok(new { status = "ignored" })
             };
             return result;
-        });
+        }).AllowAnonymous(); // no bearer token: authenticated by the HMAC signature
     }
 }

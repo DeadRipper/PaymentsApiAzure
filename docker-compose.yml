@@ -22,5 +22,7 @@ services:
       ConnectionStrings__Payments: "Server=sql;Database=Payments;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
       Database__MigrateOnStartup: "true"
       Webhooks__Secret: ${WEBHOOK_SECRET:?Copy .env.example to .env first}
+      Auth__Authority: ${AUTH_AUTHORITY:?Copy .env.example to .env first}
+      Auth__Audience: ${AUTH_AUDIENCE:?Copy .env.example to .env first}
     ports:
       - "8080:8080"
