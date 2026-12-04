@@ -1,0 +1,85 @@
+name: Deploy to Azure
+
+# Manual on purpose: every deploy touches a billed subscription. Run it from the Actions tab.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write   # push the image to GitHub Container Registry
+  id-token: write   # OIDC: GitHub proves its identity to Azure, no stored credentials
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test --configuration Release
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name (registry names must be lowercase)
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.name.outputs.image }}
+
+  deploy:
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy infrastructure and the new image
+        id: deploy
+        env:
+          IMAGE: ${{ needs.image.outputs.image }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          AUTH_AUTHORITY: ${{ vars.AUTH_AUTHORITY }}
+          AUTH_AUDIENCE: ${{ vars.AUTH_AUDIENCE }}
+          SQL_ADMIN_LOGIN: ${{ vars.SQL_ADMIN_LOGIN }}
+          SQL_ADMIN_OBJECT_ID: ${{ vars.SQL_ADMIN_OBJECT_ID }}
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+        run: |
+          fqdn=$(az deployment group create \
+            --resource-group "$RESOURCE_GROUP" \
+            --template-file infra/main.bicep \
+            --parameters image="$IMAGE" \
+                         authAuthority="$AUTH_AUTHORITY" \
+                         authAudience="$AUTH_AUDIENCE" \
+                         sqlAdminLogin="$SQL_ADMIN_LOGIN" \
+                         sqlAdminObjectId="$SQL_ADMIN_OBJECT_ID" \
+                         webhookSecret="$WEBHOOK_SECRET" \
+            --query properties.outputs.appFqdn.value -o tsv)
+          echo "fqdn=$fqdn" >> "$GITHUB_OUTPUT"
+      - name: Wait for /health
+        env:
+          FQDN: ${{ steps.deploy.outputs.fqdn }}
+        run: |
+          curl --fail --silent --show-error \
+               --retry 12 --retry-delay 15 --retry-all-errors --retry-connrefused \
+               "https://$FQDN/health"

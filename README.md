@@ -4,8 +4,8 @@
 
 A payments API on .NET 10, built to be hosted on Azure Container Apps. It focuses on two things that matter in payment systems: **idempotent requests** and **secured endpoints**.
 
-> **Status: work in progress (stage 4 of 6).** Implemented: API skeleton, EF Core + SQL Server, request idempotency, payment state machine, signed webhooks, Entra ID authentication and authorization, rate limiting, transactional outbox with a Service Bus transport, tests, Docker Compose.
-> Not yet implemented: Azure deployment (Bicep, CI deploy). The Service Bus transport is written but has not been run against a real namespace yet. Nothing here is deployed to Azure yet. The bank is a fake sandbox; no real bank is integrated.
+> **Status: work in progress (stage 5 of 6).** Implemented: API skeleton, EF Core + SQL Server, request idempotency, payment state machine, signed webhooks, Entra ID authentication and authorization, rate limiting, transactional outbox with a Service Bus transport, tests, Docker Compose.
+> The Azure deployment (`infra/main.bicep`, GitHub Actions with OIDC) is written but **has not been deployed yet**; the Service Bus transport has likewise not run against a real namespace. This section will be updated after the first real deployment. Nothing here is deployed to Azure yet. The bank is a fake sandbox; no real bank is integrated.
 
 ## Idempotency
 
@@ -63,6 +63,21 @@ API request --(one transaction)--> Payments + Outbox
 - **Transport.** `Messaging:Provider` is `InMemory` (default; `docker compose` works without Azure) or `ServiceBus`. With Service Bus the API connects with `DefaultAzureCredential` to `Messaging:ServiceBus:Namespace` (for example `my-bus.servicebus.windows.net`); there is no connection string. In Azure the identity of the Container App needs the *Azure Service Bus Data Sender* and *Data Receiver* roles on the queue.
 - **Scaling out.** The dispatcher and the consumer run inside the API process, switched by `Outbox:PublisherEnabled` and `Consumer:Enabled`. Running the same image as a second Container App with the API-facing parts turned off would separate them; I kept one deployable to keep the demo small.
 
+## Azure deployment
+
+```
+GitHub Actions (OIDC, no stored credentials)
+   test -> build image -> ghcr.io -> az deployment (infra/main.bicep)
+
+Azure resource group
+   Container Apps (API, scale 0..2) --managed identity--> Azure SQL (Entra-only, free offer)
+                                     |                --> Service Bus queue (Basic)
+                                     |                --> Key Vault (webhook secret)
+                                     +--> Application Insights / Log Analytics
+```
+
+Everything is created from [infra/main.bicep](infra/main.bicep) in one resource group, and there are **no passwords or connection strings** anywhere: the app uses a user-assigned managed identity for SQL, Service Bus and Key Vault; SQL has Entra-only authentication; Service Bus has local auth disabled; the only secret (the webhook signing key) lives in Key Vault and is read through the identity. Step-by-step guide, costs and clean-up: [docs/azure-deploy.md](docs/azure-deploy.md).
+
 ## Security
 
 | Concern | What the API does |
@@ -102,6 +117,9 @@ The tests run the real API, with tokens signed by a test key, against SQLite (a 
 
 ## Trade-offs
 
+- The SQL firewall uses "Allow Azure services" for simplicity. For production I would use a private endpoint and a VNet-integrated Container Apps environment.
+- Migrations run at application start with a DDL-capable identity. For production they would run from the pipeline with a separate identity and the app would get read/write only.
+- Scale-to-zero keeps the demo free but delays the first request and pauses the outbox while no replica runs.
 - Entra ID is not called in tests: they use a test signing key, so the real token flow is verified by hand with docs/entra-setup.md, not in CI.
 - Rate limit counters live in memory, so with several replicas the limit is per replica. A shared limiter (for example Redis) would be needed for a strict global limit.
 - Tests use SQLite, production uses SQL Server. Both enforce the unique index, but concurrency details can differ; a SQL Server test run in CI is a planned improvement.
@@ -118,5 +136,5 @@ The tests run the real API, with tokens signed by a test key, against SQLite (a 
 2. ~~Payment state machine, signed webhooks (HMAC, replay window, dedup)~~
 3. ~~Entra ID authentication, roles, IDOR protection, rate limiting~~
 4. ~~Outbox and Azure Service Bus worker~~ (this stage)
-5. Bicep and GitHub Actions deploy (OIDC) to Azure Container Apps
+5. Bicep and GitHub Actions deploy (OIDC) to Azure Container Apps (written, awaiting the first deployment)
 6. Architecture diagram, "what I would do in production"

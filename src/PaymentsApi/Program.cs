@@ -6,6 +6,8 @@ using Microsoft.EntityFrameworkCore;
 using PaymentsApi.Data;
 using Azure.Identity;
 using Azure.Messaging.ServiceBus;
+using Azure.Monitor.OpenTelemetry.AspNetCore;
+using Microsoft.AspNetCore.HttpOverrides;
 using PaymentsApi.Messaging;
 using PaymentsApi.Payments;
 using PaymentsApi.Security;
@@ -35,6 +37,23 @@ builder.Services.AddOptions<WebhookOptions>()
     .Validate(o => o.Secret.Length >= 16, "Webhooks:Secret must be set and at least 16 characters long.")
     .ValidateOnStart();
 builder.Services.AddProblemDetails();
+
+// Application Insights telemetry (requests, dependencies, exceptions) when a connection string is configured.
+if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
+    builder.Services.AddOpenTelemetry().UseAzureMonitor();
+
+// Behind the Container Apps ingress the real client address arrives in X-Forwarded-For.
+// Only enable this where the app is reachable through such a proxy (the proxy is then the only caller).
+var forwardedHeaders = builder.Configuration.GetValue<bool>("ForwardedHeaders:Enabled");
+if (forwardedHeaders)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(o =>
+    {
+        o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        o.KnownNetworks.Clear();
+        o.KnownProxies.Clear();
+    });
+}
 
 // Messaging: payment events go through the outbox to a bus. Locally the bus is in-process;
 // in Azure it is a Service Bus queue reached with a managed identity (no connection string).
@@ -119,6 +138,7 @@ builder.Services.AddRateLimiter(o =>
 
 var app = builder.Build();
 
+if (forwardedHeaders) app.UseForwardedHeaders();
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseExceptionHandler(); // ProblemDetails without exception details
 app.UseStatusCodePages();
