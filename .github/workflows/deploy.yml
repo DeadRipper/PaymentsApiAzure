@@ -59,6 +59,7 @@ jobs:
         env:
           IMAGE: ${{ needs.image.outputs.image }}
           RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          LOCATION: ${{ vars.AZURE_LOCATION }}
           AUTH_AUTHORITY: ${{ vars.AUTH_AUTHORITY }}
           AUTH_AUDIENCE: ${{ vars.AUTH_AUDIENCE }}
           SQL_ADMIN_LOGIN: ${{ vars.SQL_ADMIN_LOGIN }}
@@ -69,6 +70,7 @@ jobs:
             --resource-group "$RESOURCE_GROUP" \
             --template-file infra/main.bicep \
             --parameters image="$IMAGE" \
+                         location="$LOCATION" \
                          authAuthority="$AUTH_AUTHORITY" \
                          authAudience="$AUTH_AUDIENCE" \
                          sqlAdminLogin="$SQL_ADMIN_LOGIN" \

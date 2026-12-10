@@ -76,6 +76,7 @@ Settings → Secrets and variables → Actions.
 | `AZURE_TENANT_ID` | `$tenant` |
 | `AZURE_SUBSCRIPTION_ID` | `$sub` |
 | `AZURE_RESOURCE_GROUP` | `rg-paymentsapi` |
+| `AZURE_LOCATION` | region for the resources, e.g. `swedencentral` (see Troubleshooting) |
 | `AUTH_AUTHORITY` | `https://login.microsoftonline.com/<tenant-id>/v2.0` |
 | `AUTH_AUDIENCE` | the API app registration's client id |
 | `SQL_ADMIN_LOGIN` | your UPN |
@@ -140,6 +141,7 @@ The Key Vault stays in a soft-deleted state for 7 days; the name cannot be reuse
 
 ## Troubleshooting
 
+- **`RequestDisallowedByAzure` / "region is currently not accepting new customers"**: the region is closed to your subscription (`aka.ms/locationineligible`). The template deploys into `AZURE_LOCATION`, not into the resource group's region, so just change that variable. To find an open region, try creating an empty SQL server (the most restricted service) in a few candidates and delete it; on the author's subscription `swedencentral` and `polandcentral` were open, `westeurope`, `northeurope` and `germanywestcentral` were not.
 - **`AuthorizationFailed` creating role assignments**: the deploy identity lacks "User Access Administrator" on the resource group (step 2).
 - **App is stuck, logs show `Login failed for user`**: step 6 was not done, or the user name does not match the managed identity name.
 - **`ImagePullBackOff`-like errors**: the ghcr package is still private (step 5).
