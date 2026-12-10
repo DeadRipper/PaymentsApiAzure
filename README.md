@@ -4,7 +4,7 @@
 
 A payments API on .NET 10, built to be hosted on Azure Container Apps. It focuses on two things that matter in payment systems: **idempotent requests** and **secured endpoints**.
 
-> **Status: all six stages done; a portfolio demo, not a production system.** Implemented: API skeleton, EF Core + SQL Server, request idempotency, payment state machine, signed webhooks, Entra ID authentication and authorization, rate limiting, transactional outbox with a Service Bus transport, tests, Docker Compose, and a real deployment to Azure Container Apps (Sweden Central) from GitHub Actions with OIDC.
+> **Status: deployed and verified (all six stages done); a portfolio demo, not a production system.** Implemented: API skeleton, EF Core + SQL Server, request idempotency, payment state machine, signed webhooks, Entra ID authentication and authorization, rate limiting, transactional outbox with a Service Bus transport, tests, Docker Compose, and a real deployment to Azure Container Apps (Sweden Central) from GitHub Actions with OIDC.
 > The deployed instance was checked by hand: managed-identity access to SQL and Service Bus, a real Entra ID token, create / replay / authorize / capture of a payment, and the outbox -> Service Bus -> consumer loop (see "Deployed and verified"). The bank is a fake sandbox; no real bank is integrated. `docker compose up` has not been run by the author yet.
 
 ## Idempotency
@@ -107,7 +107,7 @@ The stack above was deployed with the workflow in this repository to Azure Conta
 - Every change wrote an outbox row. The dispatcher published it to Service Bus about 12 seconds later (the poll interval is 15 s) and the consumer recorded it in `ProcessedMessages` about a second after that, with no retries and no errors. The replayed request produced no extra event.
 - The app reaches SQL and Service Bus only through its managed identity.
 
-Not checked on the deployed instance: webhooks and refunds (covered by the automated tests only), load, and failure of the Service Bus namespace. 
+Not checked on the deployed instance: webhooks and refunds (covered by the automated tests only), load, and failure of the Service Bus namespace.
 
 ![Application Insights overview after the manual checks](docs/img/app-insights-overview.png)
 
@@ -125,7 +125,7 @@ Not checked on the deployed instance: webhooks and refunds (covered by the autom
 | Errors | `ProblemDetails` only; exception messages and stack traces are never returned (there is a test for it) |
 | Input | Validated amounts, currency and lengths; request body capped at 64 KB |
 | Headers and CORS | `nosniff`, `no-store`, a deny-all CSP, `X-Frame-Options: DENY`; no `Server` header; no CORS policy, so browsers cannot call the API cross-origin |
-| Secrets | Nothing in the repository: only `.env.example`. In Azure they come from Key Vault through a managed identity (stage 5) |
+| Secrets | Nothing in the repository: only `.env.example`. In Azure they come from Key Vault through a managed identity (verified on the deployed instance) |
 
 ## Run locally
 
@@ -148,7 +148,7 @@ curl -X POST http://localhost:8080/payments \
 dotnet test
 ```
 
-The tests run the real API, with tokens signed by a test key, against SQLite (a file database, so concurrent requests behave like separate connections). They cover idempotency (replay, key reuse with a different body, per-client isolation, TTL expiry, a race of 20 identical requests that must create exactly one payment), every allowed and forbidden state transition, authentication (missing, expired, wrong issuer, audience or key), role checks (403), cross-client access (404), rate limiting, that errors do not leak internals, and the outbox (events written with the change, no event for a rejected change, retry with backoff, parallel dispatchers, duplicate delivery),, bank declines, concurrent transitions, and webhooks (wrong or missing signature, tampered body, old timestamp, redelivery, concurrent redelivery).
+The tests run the real API, with tokens signed by a test key, against SQLite (a file database, so concurrent requests behave like separate connections). They cover idempotency (replay, key reuse with a different body, per-client isolation, TTL expiry, a race of 20 identical requests that must create exactly one payment), every allowed and forbidden state transition, authentication (missing, expired, wrong issuer, audience or key), role checks (403), cross-client access (404), rate limiting, that errors do not leak internals, and the outbox (events written with the change, no event for a rejected change, retry with backoff, parallel dispatchers, duplicate delivery), bank declines, concurrent transitions, and webhooks (wrong or missing signature, tampered body, old timestamp, redelivery, concurrent redelivery).
 
 ## Trade-offs
 

@@ -26,7 +26,7 @@ az login
 $sub = az account show --query id -o tsv
 $tenant = az account show --query tenantId -o tsv
 $rg = "rg-paymentsapi"
-$location = "westeurope"
+$location = "swedencentral"   # must be open for your subscription, see Troubleshooting
 az group create --name $rg --location $location
 ```
 
@@ -95,7 +95,7 @@ Actions → **Deploy to Azure** → **Run workflow**. It runs the tests, builds 
 Two things are expected on the **first** run:
 
 1. The image package is created **private**. Azure cannot pull it. Open GitHub → your profile → Packages → `paymentsapiazure` → Package settings → Change visibility → **Public**, then run the workflow again.
-2. The app starts but cannot sign in to SQL yet (step 6). The container restarts until the database user exists, so the health check may fail once.
+2. The app starts but cannot sign in to SQL yet (step 6). The revision shows `Activation failed` and the health check returns `504` until the database user exists, so the workflow can fail at the last step. This is not a deployment error; see Troubleshooting.
 
 ## 6. Give the app access to the database (once)
 
