@@ -4,8 +4,8 @@
 
 A payments API on .NET 10, built to be hosted on Azure Container Apps. It focuses on two things that matter in payment systems: **idempotent requests** and **secured endpoints**.
 
-> **Status: work in progress (stage 5 of 6).** Implemented: API skeleton, EF Core + SQL Server, request idempotency, payment state machine, signed webhooks, Entra ID authentication and authorization, rate limiting, transactional outbox with a Service Bus transport, tests, Docker Compose.
-> The Azure deployment (`infra/main.bicep`, GitHub Actions with OIDC) is written but **has not been deployed yet**; the Service Bus transport has likewise not run against a real namespace. This section will be updated after the first real deployment. Nothing here is deployed to Azure yet. The bank is a fake sandbox; no real bank is integrated.
+> **Status: work in progress (stage 5 of 6).** Implemented: API skeleton, EF Core + SQL Server, request idempotency, payment state machine, signed webhooks, Entra ID authentication and authorization, rate limiting, transactional outbox with a Service Bus transport, tests, Docker Compose, and a real deployment to Azure Container Apps (Sweden Central) from GitHub Actions with OIDC.
+> The deployed instance was checked by hand: managed-identity access to SQL and Service Bus, a real Entra ID token, create / replay / authorize / capture of a payment, and the outbox -> Service Bus -> consumer loop (see "Deployed and verified"). The bank is a fake sandbox; no real bank is integrated. `docker compose up` has not been run by the author yet.
 
 ## Idempotency
 
@@ -78,6 +78,18 @@ Azure resource group
 
 Everything is created from [infra/main.bicep](infra/main.bicep) in one resource group, and there are **no passwords or connection strings** anywhere: the app uses a user-assigned managed identity for SQL, Service Bus and Key Vault; SQL has Entra-only authentication; Service Bus has local auth disabled; the only secret (the webhook signing key) lives in Key Vault and is read through the identity. Step-by-step guide, costs and clean-up: [docs/azure-deploy.md](docs/azure-deploy.md).
 
+### Deployed and verified
+
+The stack above was deployed with the workflow in this repository to Azure Container Apps (Sweden Central) and checked by hand with a real Entra ID token:
+
+- `/health` answers over HTTPS; a call without a token gets `401`.
+- `POST /payments` creates a payment. The same `Idempotency-Key` and body returns the stored response with `Idempotent-Replayed: true` and creates nothing new.
+- `authorize` and `capture` move the payment to `Captured`. The database row belongs to the calling client (the `azp` claim of the token, not a request field).
+- Every change wrote an outbox row. The dispatcher published it to Service Bus about 12 seconds later (the poll interval is 15 s) and the consumer recorded it in `ProcessedMessages` about a second after that, with no retries and no errors. The replayed request produced no extra event.
+- The app reaches SQL and Service Bus only through its managed identity.
+
+Not checked on the deployed instance: webhooks and refunds (covered by the automated tests only), load, and failure of the Service Bus namespace. The Application Insights view will be added in stage 6.
+
 ## Security
 
 | Concern | What the API does |
@@ -135,6 +147,6 @@ The tests run the real API, with tokens signed by a test key, against SQLite (a 
 1. ~~Skeleton, idempotency, tests, Compose~~
 2. ~~Payment state machine, signed webhooks (HMAC, replay window, dedup)~~
 3. ~~Entra ID authentication, roles, IDOR protection, rate limiting~~
-4. ~~Outbox and Azure Service Bus worker~~ (this stage)
-5. Bicep and GitHub Actions deploy (OIDC) to Azure Container Apps (written, awaiting the first deployment)
+4. ~~Outbox and Azure Service Bus worker~~
+5. ~~Bicep and GitHub Actions deploy (OIDC) to Azure Container Apps~~ (deployed and verified by hand)
 6. Architecture diagram, "what I would do in production"

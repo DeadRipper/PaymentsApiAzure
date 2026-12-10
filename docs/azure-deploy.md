@@ -141,6 +141,8 @@ The Key Vault stays in a soft-deleted state for 7 days; the name cannot be reuse
 
 ## Troubleshooting
 
+- **`AADSTS700213: No matching federated identity record` at `azure/login`**: GitHub now puts numeric owner and repository ids into the OIDC subject (`repo:OWNER@<owner-id>/REPO@<repo-id>:ref:refs/heads/main`). Copy the exact subject from the error text and add it as one more federated credential on the deploy app (`az ad app federated-credential create`). The old-format credential from step 2 can stay.
+- **Revision shows `Activation failed` / `Deployment Progress Deadline Exceeded` and `/health` returns 504**: expected until step 6 is done, because the app cannot log in to the database. Create the SQL user, then restart the revision (`az containerapp revision restart`) or wait for the next replica start. The container log (`az containerapp logs show --type console`) shows the migrations running once the login works.
 - **`RequestDisallowedByAzure` / "region is currently not accepting new customers"**: the region is closed to your subscription (`aka.ms/locationineligible`). The template deploys into `AZURE_LOCATION`, not into the resource group's region, so just change that variable. To find an open region, try creating an empty SQL server (the most restricted service) in a few candidates and delete it; on the author's subscription `swedencentral` and `polandcentral` were open, `westeurope`, `northeurope` and `germanywestcentral` were not.
 - **`AuthorizationFailed` creating role assignments**: the deploy identity lacks "User Access Administrator" on the resource group (step 2).
 - **App is stuck, logs show `Login failed for user`**: step 6 was not done, or the user name does not match the managed identity name.
