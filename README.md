@@ -4,7 +4,7 @@
 
 A payments API on .NET 10, built to be hosted on Azure Container Apps. It focuses on two things that matter in payment systems: **idempotent requests** and **secured endpoints**.
 
-> **Status: work in progress (stage 5 of 6).** Implemented: API skeleton, EF Core + SQL Server, request idempotency, payment state machine, signed webhooks, Entra ID authentication and authorization, rate limiting, transactional outbox with a Service Bus transport, tests, Docker Compose, and a real deployment to Azure Container Apps (Sweden Central) from GitHub Actions with OIDC.
+> **Status: all six stages done; a portfolio demo, not a production system.** Implemented: API skeleton, EF Core + SQL Server, request idempotency, payment state machine, signed webhooks, Entra ID authentication and authorization, rate limiting, transactional outbox with a Service Bus transport, tests, Docker Compose, and a real deployment to Azure Container Apps (Sweden Central) from GitHub Actions with OIDC.
 > The deployed instance was checked by hand: managed-identity access to SQL and Service Bus, a real Entra ID token, create / replay / authorize / capture of a payment, and the outbox -> Service Bus -> consumer loop (see "Deployed and verified"). The bank is a fake sandbox; no real bank is integrated. `docker compose up` has not been run by the author yet.
 
 ## Idempotency
@@ -65,15 +65,34 @@ API request --(one transaction)--> Payments + Outbox
 
 ## Azure deployment
 
-```
-GitHub Actions (OIDC, no stored credentials)
-   test -> build image -> ghcr.io -> az deployment (infra/main.bicep)
+```mermaid
+flowchart LR
+    caller["Caller application"]
+    entra["Microsoft Entra ID"]
+    bank["Bank sandbox (signed webhooks)"]
+    gh["GitHub Actions<br/>OIDC, no stored credentials"]
 
-Azure resource group
-   Container Apps (API, scale 0..2) --managed identity--> Azure SQL (Entra-only, free offer)
-                                     |                --> Service Bus queue (Basic)
-                                     |                --> Key Vault (webhook secret)
-                                     +--> Application Insights / Log Analytics
+    subgraph rg["Azure resource group"]
+        api["Container Apps: Payments API<br/>scale 0..2"]
+        sql[("Azure SQL<br/>payments, idempotency keys,<br/>outbox, inbox")]
+        sb[["Service Bus queue<br/>payment-events"]]
+        kv["Key Vault<br/>webhook secret"]
+        ai["Application Insights"]
+        mi(("Managed identity"))
+    end
+
+    caller -->|"1. client credentials"| entra
+    caller -->|"2. HTTPS, Bearer token, Idempotency-Key"| api
+    bank -->|"HMAC signature"| api
+    api -->|"payment change + outbox row, one transaction"| sql
+    api -->|"dispatcher publishes the outbox"| sb
+    sb -->|"consumer, deduplicated by inbox"| api
+    api -.->|"telemetry"| ai
+    api -.->|"runs as"| mi
+    mi -.->|"Entra authentication, no passwords"| sql
+    mi -.-> sb
+    mi -.-> kv
+    gh -->|"test, build image, az deployment"| rg
 ```
 
 Everything is created from [infra/main.bicep](infra/main.bicep) in one resource group, and there are **no passwords or connection strings** anywhere: the app uses a user-assigned managed identity for SQL, Service Bus and Key Vault; SQL has Entra-only authentication; Service Bus has local auth disabled; the only secret (the webhook signing key) lives in Key Vault and is read through the identity. Step-by-step guide, costs and clean-up: [docs/azure-deploy.md](docs/azure-deploy.md).
@@ -88,7 +107,11 @@ The stack above was deployed with the workflow in this repository to Azure Conta
 - Every change wrote an outbox row. The dispatcher published it to Service Bus about 12 seconds later (the poll interval is 15 s) and the consumer recorded it in `ProcessedMessages` about a second after that, with no retries and no errors. The replayed request produced no extra event.
 - The app reaches SQL and Service Bus only through its managed identity.
 
-Not checked on the deployed instance: webhooks and refunds (covered by the automated tests only), load, and failure of the Service Bus namespace. The Application Insights view will be added in stage 6.
+Not checked on the deployed instance: webhooks and refunds (covered by the automated tests only), load, and failure of the Service Bus namespace. 
+
+![Application Insights overview after the manual checks](docs/img/app-insights-overview.png)
+
+*Application Insights overview after the checks above: 96 server requests, average server response time 20.67 ms. The 6 failed requests are rejected (`401`) calls made without a valid token during testing. The empty Availability chart is expected: no availability test is configured.*
 
 ## Security
 
@@ -142,6 +165,20 @@ The tests run the real API, with tokens signed by a test key, against SQLite (a 
 - The bank call happens before the status is saved. If two requests race, both may reach the bank and only one is saved. A real gateway needs its own idempotency key per operation; the fake one has no side effects.
 - The idempotency record is saved only for successful creation. Validation errors are not stored, so the client can fix the request and reuse the key.
 
+## What I would do in production
+
+- **Network.** Private endpoints for SQL, Service Bus and Key Vault, the Container Apps environment inside a VNet, no "Allow Azure services" firewall rule, and a WAF (Front Door or API Management) in front of the public endpoint.
+- **Database identity.** Migrations as a separate pipeline step with their own identity; the app identity gets read/write only, not `db_ddladmin`. A zone-redundant, non-serverless database tier instead of the free serverless one.
+- **Availability.** At least two replicas across zones instead of scale-to-zero, so the first request is never slow and the outbox never pauses. Service Bus Standard or Premium with sessions when the order of events per payment matters.
+- **Callers and secrets.** Federated credentials or certificates for callers instead of a client secret; a separate Entra app registration per environment; webhook secret rotation with two valid secrets during the change-over.
+- **Rate limiting and quotas.** A shared store (Redis, or API Management policies) so the limit is global and not per replica, plus per-client quotas.
+- **Events.** A scheduled clean-up of processed outbox rows, an alert on the age of the oldest unprocessed row and on dead-letter depth, a tool to replay dead-lettered messages, and versioned event schemas.
+- **Observability.** Alerts on the 5xx rate, outbox lag and dead-letter count; a dashboard; sampling; structured logs without personal data.
+- **Testing.** Run the integration tests against SQL Server (Testcontainers) in CI, load-test the concurrent-duplicate case, add contract tests for the webhook, and rehearse a Service Bus outage.
+- **Delivery.** One subscription or resource group per environment, deploy on a tag with an approval step, `az deployment what-if` on pull requests, image scanning and pinning by digest, Dependabot.
+- **Payment specifics.** A real bank gateway with its own idempotency key per call, daily reconciliation against the bank statement, an audit log, and no card data stored (only references), which keeps the system out of PCI card-data scope.
+- **Cost.** Budgets and tags per environment; the budget alert on this demo already exists.
+
 ## Roadmap
 
 1. ~~Skeleton, idempotency, tests, Compose~~
@@ -149,4 +186,4 @@ The tests run the real API, with tokens signed by a test key, against SQLite (a 
 3. ~~Entra ID authentication, roles, IDOR protection, rate limiting~~
 4. ~~Outbox and Azure Service Bus worker~~
 5. ~~Bicep and GitHub Actions deploy (OIDC) to Azure Container Apps~~ (deployed and verified by hand)
-6. Architecture diagram, "what I would do in production"
+6. ~~Architecture diagram, "what I would do in production"~~
