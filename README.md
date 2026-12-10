@@ -5,7 +5,7 @@
 A payments API on .NET 10, built to be hosted on Azure Container Apps. It focuses on two things that matter in payment systems: **idempotent requests** and **secured endpoints**.
 
 > **Status: deployed and verified (all six stages done); a portfolio demo, not a production system.** Implemented: API skeleton, EF Core + SQL Server, request idempotency, payment state machine, signed webhooks, Entra ID authentication and authorization, rate limiting, transactional outbox with a Service Bus transport, tests, Docker Compose, and a real deployment to Azure Container Apps (Sweden Central) from GitHub Actions with OIDC.
-> The deployed instance was checked by hand: managed-identity access to SQL and Service Bus, a real Entra ID token, create / replay / authorize / capture of a payment, and the outbox -> Service Bus -> consumer loop (see "Deployed and verified"). The bank is a fake sandbox; no real bank is integrated. `docker compose up` has not been run by the author yet.
+> The deployed instance was checked by hand: managed-identity access to SQL and Service Bus, a real Entra ID token, create / replay / authorize / capture of a payment, and the outbox -> Service Bus -> consumer loop (see "Deployed and verified"). The bank is a fake sandbox; no real bank is integrated.
 
 ## Idempotency
 
@@ -107,7 +107,7 @@ The stack above was deployed with the workflow in this repository to Azure Conta
 - Every change wrote an outbox row. The dispatcher published it to Service Bus about 12 seconds later (the poll interval is 15 s) and the consumer recorded it in `ProcessedMessages` about a second after that, with no retries and no errors. The replayed request produced no extra event.
 - The app reaches SQL and Service Bus only through its managed identity.
 
-Not checked on the deployed instance: webhooks and refunds (covered by the automated tests only), load, and failure of the Service Bus namespace.
+Not checked on the deployed instance: webhooks (checked locally with Docker Compose) and refunds (covered by the automated tests only), load, and failure of the Service Bus namespace.
 
 ![Application Insights overview after the manual checks](docs/img/app-insights-overview.png)
 
@@ -133,6 +133,8 @@ Not checked on the deployed instance: webhooks and refunds (covered by the autom
 cp .env.example .env        # set SA_PASSWORD, WEBHOOK_SECRET and the Entra ID values
 docker compose up --build
 ```
+
+Verified on 2026-12-10 with Docker Desktop: the image builds, SQL Server 2022 starts, migrations apply, and the flow below works (token, payment create and authorize, signed webhook: applied, duplicate, bad signature).
 
 Get a token as described in [docs/entra-setup.md](docs/entra-setup.md), then:
 
